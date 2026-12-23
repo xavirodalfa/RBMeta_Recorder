@@ -1,16 +1,17 @@
 # RBMeta Recorder
 
-A repository for recording and managing RBMeta data.
+Botón en el móvil que hace una foto con las Ray-Ban Meta Gen 2.
 
-## Getting started
+## Compilar
+1. Sube todo el contenido a la raíz del repositorio (incluida la carpeta `.github`).
+2. Pestaña Actions > "Compilar APK" > al terminar, descarga `RBMeta-apk`.
 
-Clone the repository and add the implementation and configuration for your recording workflow:
+## Preparar el móvil (Android 12 o superior)
+1. Actualiza la app Meta AI y las gafas.
+2. En Meta AI activa el Modo desarrollador (Ajustes > Información de la app > toca 5 veces el número de versión).
+3. Instala el APK permitiendo apps de origen desconocido.
 
-```bash
-git clone https://github.com/xavirodalfa/RBMeta_Recorder.git
-cd RBMeta_Recorder
-```
+## Usar
+Abre RBMeta, pulsa "Vincular gafas", confirma en Meta AI, vuelve y pulsa "Hacer foto".
 
-## Contributing
-
-Keep generated data and local environment files out of version control.
+Cada compilación se firma con una clave nueva: desinstala la versión anterior antes de instalar otra.
