@@ -15,3 +15,8 @@ Botón en el móvil que hace una foto con las Ray-Ban Meta Gen 2.
 Abre RBMeta, pulsa "Vincular gafas", confirma en Meta AI, vuelve y pulsa "Hacer foto".
 
 Cada compilación se firma con una clave nueva: desinstala la versión anterior antes de instalar otra.
+
+## Versión 2
+- Grabar/parar vídeo: MP4 en Películas/RBMeta y WAV (16 kHz mono) en Música/RBMeta.
+- La primera vez pide permiso de micrófono en Meta AI. El audio en streaming es una función experimental del SDK.
+- Mantén la app en pantalla mientras grabas: si sales, la grabación se detiene y se guarda.
