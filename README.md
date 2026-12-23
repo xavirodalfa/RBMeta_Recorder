@@ -20,3 +20,8 @@ Cada compilación se firma con una clave nueva: desinstala la versión anterior 
 - Grabar/parar vídeo: MP4 en Películas/RBMeta y WAV (16 kHz mono) en Música/RBMeta.
 - La primera vez pide permiso de micrófono en Meta AI. El audio en streaming es una función experimental del SDK.
 - Mantén la app en pantalla mientras grabas: si sales, la grabación se detiene y se guarda.
+
+## Versión 3
+- "Stream&Audio Recording": graba la reunión en WAV (Música/RBMeta) y ofrece compartirlo.
+- Toca el rectángulo central para ver u ocultar el vídeo (no se guarda).
+- Sigue grabando con la pantalla apagada (notificación fija).

@@ -1,7 +1,15 @@
 package com.xavi.rbmeta
 
 import android.Manifest
+import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.activity.OnBackPressedCallback
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.provider.MediaStore
@@ -31,6 +39,7 @@ import com.meta.wearable.dat.core.types.RegistrationState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -44,6 +53,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var photoButton: Button
     private lateinit var videoButton: Button
     private var busy = false
+    private lateinit var meetingButton: Button
+    private lateinit var preview: ImageView
+    private lateinit var previewHint: TextView
+    private var stopMeeting: CompletableDeferred<Unit>? = null
+    @Volatile private var showVideo = false
     private var registered = false
     private var stopRecording: CompletableDeferred<Unit>? = null
     private var pending: () -> Unit = {}
@@ -93,14 +107,43 @@ class MainActivity : ComponentActivity() {
                 else withPermissions(true) { recordVideo() }
             }
         }
+        meetingButton = Button(this).apply {
+            textSize = 20f
+            setOnClickListener {
+                val current = stopMeeting
+                if (current != null) current.complete(Unit)
+                else withPermissions(true) { recordMeeting() }
+            }
+        }
+        preview = ImageView(this)
+        previewHint = TextView(this).apply { gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
+        val box = FrameLayout(this).apply {
+            setBackgroundColor(Color.DKGRAY)
+            addView(preview, -1, -1)
+            addView(previewHint, -1, -1)
+            setOnClickListener {
+                if (stopMeeting != null) {
+                    showVideo = !showVideo
+                    updatePreview()
+                }
+            }
+        }
+        // Atrás no cierra la app mientras se graba una reunión
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (stopMeeting != null) moveTaskToBack(true) else finish()
+            }
+        })
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
             setPadding(48, 48, 48, 48)
             addView(linkButton, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
-            addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(photoButton, -1, 300)
-            addView(videoButton, -1, 300)
+            addView(status, -1, 140)
+            addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(photoButton, -1, 180)
+            addView(videoButton, -1, 180)
+            addView(meetingButton, -1, 180)
         })
         refresh()
         bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
@@ -117,9 +160,22 @@ class MainActivity : ComponentActivity() {
         photoButton.isEnabled = registered && !busy
         videoButton.isEnabled = registered && (!busy || stopRecording != null)
         videoButton.text = if (stopRecording != null) "Parar vídeo" else "Grabar vídeo"
+        meetingButton.isEnabled = registered && (!busy || stopMeeting != null)
+        meetingButton.text =
+            if (stopMeeting != null) "Parar Stream&Audio" else "Stream&Audio Recording"
+        updatePreview()
     }
 
     private fun say(text: String) { status.text = text }
+
+    private fun updatePreview() {
+        if (!showVideo) preview.setImageDrawable(null)
+        previewHint.text = when {
+            stopMeeting == null -> "Vídeo desactivado"
+            showVideo -> ""
+            else -> "Vídeo oculto. Toca para verlo"
+        }
+    }
 
     private fun initSdk() {
         if (ready) return
@@ -261,6 +317,93 @@ class MainActivity : ComponentActivity() {
                 say(withContext(Dispatchers.IO) { recorder.finish() })
             }
         }
+    }
+
+    private fun recordMeeting() {
+        val config = StreamConfiguration(
+            videoQuality = VideoQuality.LOW,
+            frameRate = 15,
+            audioCodec = AudioCodec.PCM(AudioSampleRate.RATE_16000, 1),
+        )
+        withCamera(config) { session, cam ->
+            val recorder = WavRecorder(applicationContext)
+            val stop = CompletableDeferred<Unit>()
+            showVideo = false
+            val audio = lifecycleScope.launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
+                cam.stream.audioStream.collect { recorder.add(it.buffer) }
+            }
+            val video = lifecycleScope.launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) {
+                cam.stream.videoStream.collect { frame ->
+                    if (showVideo) {
+                        val image = toBitmap(frame.buffer, frame.width, frame.height)
+                        withContext(Dispatchers.Main) {
+                            if (showVideo) preview.setImageBitmap(image)
+                        }
+                    }
+                }
+            }
+            var watchers = emptyList<kotlinx.coroutines.Job>()
+            try {
+                startForegroundService(Intent(this, MeetingService::class.java))
+                startStream(cam)
+                stopMeeting = stop
+                refresh()
+                say("● Grabando reunión")
+                watchers = listOf(
+                    lifecycleScope.launch {
+                        session.state.first { it == DeviceSessionState.STOPPED }
+                        stop.complete(Unit)
+                    },
+                    lifecycleScope.launch {
+                        cam.stream.state.collect {
+                            when (it) {
+                                StreamState.PAUSED -> say("En pausa (toca la patilla para seguir)")
+                                StreamState.STREAMING -> say("● Grabando reunión")
+                                StreamState.STOPPED, StreamState.CLOSED -> stop.complete(Unit)
+                                else -> Unit
+                            }
+                        }
+                    },
+                )
+                stop.await()
+            } finally {
+                stopMeeting = null
+                showVideo = false
+                updatePreview()
+                meetingButton.isEnabled = false
+                meetingButton.text = "Guardando..."
+                watchers.forEach { it.cancel() }
+                // NonCancellable: guardar aunque se cierre la pantalla
+                withContext(NonCancellable) {
+                    video.cancelAndJoin()
+                    audio.cancelAndJoin()
+                    val uri = withContext(Dispatchers.IO) { recorder.finish() }
+                    stopService(Intent(this@MainActivity, MeetingService::class.java))
+                    if (uri == null) say("No se recibió audio")
+                    else {
+                        say("Audio guardado en Música/RBMeta")
+                        askToShare(uri)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun askToShare(uri: Uri) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("¿Compartir audio?")
+            .setNegativeButton("No compartir", null)
+            .setPositiveButton("Compartir") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "audio/wav"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("audio", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, "Compartir audio"))
+            }
+            .show()
     }
 
     private fun save(photo: PhotoData) {
